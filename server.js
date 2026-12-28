@@ -16,18 +16,18 @@ app.get('/', (req, res) => {
 
 app.post('/send-otp', async (req, res) => {
   try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required' });
+    const email = req.body && req.body.email ? String(req.body.email).trim().toLowerCase() : '';
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Valid email is required' });
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
-    otpStore.set(email.toLowerCase(), { otp, expiresAt });
+    otpStore.set(email, { otp, expiresAt });
 
     const fromEmail = process.env.SENDER_EMAIL || 'CafeConnect <onboarding@resend.dev>';
 
-    await resend.emails.send({
+    const { data, error } = await resend.emails.send({
       from: fromEmail,
       to: email,
       subject: 'Your CafeConnect Verification Code',
@@ -41,32 +41,39 @@ app.post('/send-otp', async (req, res) => {
       `
     });
 
-    res.json({ success: true, message: 'OTP sent successfully' });
+    if (error) {
+      console.error('Resend API error:', error);
+      return res.status(400).json({ error: error.message || 'Resend failed to send email' });
+    }
+
+    res.json({ success: true, message: 'OTP sent successfully', id: data && data.id ? data.id : undefined });
   } catch (error) {
     console.error('Send OTP error:', error);
-    res.status(500).json({ error: 'Failed to send OTP email' });
+    res.status(500).json({ error: error.message || 'Failed to send OTP email' });
   }
 });
 
 app.post('/verify-otp', (req, res) => {
-  const { email, otp } = req.body;
+  const email = req.body && req.body.email ? String(req.body.email).trim().toLowerCase() : '';
+  const otp = req.body && req.body.otp ? String(req.body.otp).trim() : '';
+
   if (!email || !otp) {
     return res.status(400).json({ error: 'Email and OTP are required' });
   }
 
-  const record = otpStore.get(email.toLowerCase());
+  const record = otpStore.get(email);
   if (!record) {
     return res.status(400).json({ error: 'OTP not found or already used' });
   }
   if (Date.now() > record.expiresAt) {
-    otpStore.delete(email.toLowerCase());
+    otpStore.delete(email);
     return res.status(400).json({ error: 'OTP has expired' });
   }
-  if (record.otp !== String(otp).trim()) {
+  if (record.otp !== otp) {
     return res.status(400).json({ error: 'Invalid OTP code' });
   }
 
-  otpStore.delete(email.toLowerCase());
+  otpStore.delete(email);
   res.json({ success: true, message: 'OTP verified successfully' });
 });
 
