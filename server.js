@@ -1,22 +1,13 @@
 const express = require("express");
 const cors = require("cors");
-const nodemailer = require("nodemailer");
+const { Resend } = require("resend");
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-// In-memory OTP store
+const resend = new Resend(process.env.RESEND_API_KEY);
 const otpStore = new Map();
-
-// Gmail SMTP transporter using App Password
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_APP_PASSWORD,
-  },
-});
 
 app.get("/", (req, res) => {
   res.json({ ok: true, service: "cafeconnect-otp" });
@@ -32,12 +23,12 @@ app.post("/send-otp", async (req, res) => {
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     otpStore.set(email, {
       otp,
-      expiresAt: Date.now() + 5 * 60 * 1000, // 5 minutes
+      expiresAt: Date.now() + 5 * 60 * 1000,
     });
 
-    await transporter.sendMail({
-      from: `"CafeConnect" <${process.env.GMAIL_USER}>`,
-      to: email,
+    const { data, error } = await resend.emails.send({
+      from: "CafeConnect <onboarding@resend.dev>",
+      to: [email],
       subject: "Your CafeConnect OTP Code",
       html: `
         <div style="font-family: sans-serif; padding: 20px; background: #1e1612; color: #f5e6d3; border-radius: 10px;">
@@ -46,14 +37,19 @@ app.post("/send-otp", async (req, res) => {
           <div style="font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #d4a359; margin: 16px 0;">
             ${otp}
           </div>
-          <p style="font-size: 12px; color: #bfa893;">Yo code 5 minute samma matra valid huncha. Yo code aru kasailai nadihnuhola.</p>
+          <p style="font-size: 12px; color: #bfa893;">Yo code 5 minute samma matra valid huncha.</p>
         </div>
       `,
     });
 
-    return res.json({ success: true, message: "OTP sent successfully" });
-  } catch (error) {
-    console.error("Send OTP error:", error);
+    if (error) {
+      console.error("Resend error:", error);
+      return res.status(500).json({ error: error.message });
+    }
+
+    return res.json({ success: true, message: "OTP sent successfully", id: data?.id });
+  } catch (err) {
+    console.error("Send OTP error:", err);
     return res.status(500).json({ error: "Failed to send OTP" });
   }
 });
@@ -63,16 +59,12 @@ app.post("/verify-otp", (req, res) => {
   const otp = (req.body.otp || "").toString().trim();
 
   const record = otpStore.get(email);
-  if (!record) {
-    return res.status(400).json({ error: "OTP not found or expired" });
-  }
+  if (!record) return res.status(400).json({ error: "OTP not found or expired" });
   if (Date.now() > record.expiresAt) {
     otpStore.delete(email);
     return res.status(400).json({ error: "OTP expired" });
   }
-  if (record.otp !== otp) {
-    return res.status(400).json({ error: "Invalid OTP" });
-  }
+  if (record.otp !== otp) return res.status(400).json({ error: "Invalid OTP" });
 
   otpStore.delete(email);
   return res.json({ success: true, message: "OTP verified" });
