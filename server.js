@@ -1,83 +1,84 @@
-const express = require('express');
-const cors = require('cors');
-const { Resend } = require('resend');
-require('dotenv').config();
+const express = require("express");
+const cors = require("cors");
+const nodemailer = require("nodemailer");
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// In-memory OTP store
 const otpStore = new Map();
 
-app.get('/', (req, res) => {
-  res.json({ status: 'ok', service: 'CafeConnect OTP Backend' });
+// Gmail SMTP transporter using App Password
+const transporter = nodemailer.createTransport({
+  service: "gmail",
+  auth: {
+    user: process.env.GMAIL_USER,
+    pass: process.env.GMAIL_APP_PASSWORD,
+  },
 });
 
-app.post('/send-otp', async (req, res) => {
+app.get("/", (req, res) => {
+  res.json({ ok: true, service: "cafeconnect-otp" });
+});
+
+app.post("/send-otp", async (req, res) => {
   try {
-    const email = req.body && req.body.email ? String(req.body.email).trim().toLowerCase() : '';
-    if (!email || !email.includes('@')) {
-      return res.status(400).json({ error: 'Valid email is required' });
+    const email = (req.body.email || "").trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: "Email required" });
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
-    otpStore.set(email, { otp, expiresAt });
-
-    const fromEmail = process.env.SENDER_EMAIL || 'CafeConnect <onboarding@resend.dev>';
-
-    const { data, error } = await resend.emails.send({
-      from: fromEmail,
-      to: email,
-      subject: 'Your CafeConnect Verification Code',
-      html: `
-        <div style="font-family: Arial, sans-serif; padding: 20px; background: #1a120b; color: #f5f5f5; border-radius: 8px;">
-          <h2 style="color: #d4a373;">CafeConnect OTP Verification</h2>
-          <p>Your one-time verification code is:</p>
-          <h1 style="letter-spacing: 6px; color: #ffffff;">${otp}</h1>
-          <p>This code will expire in 5 minutes.</p>
-        </div>
-      `
+    otpStore.set(email, {
+      otp,
+      expiresAt: Date.now() + 5 * 60 * 1000, // 5 minutes
     });
 
-    if (error) {
-      console.error('Resend API error:', error);
-      return res.status(400).json({ error: error.message || 'Resend failed to send email' });
-    }
+    await transporter.sendMail({
+      from: `"CafeConnect" <${process.env.GMAIL_USER}>`,
+      to: email,
+      subject: "Your CafeConnect OTP Code",
+      html: `
+        <div style="font-family: sans-serif; padding: 20px; background: #1e1612; color: #f5e6d3; border-radius: 10px;">
+          <h2 style="color: #d4a359; margin-top: 0;">CafeConnect Verification</h2>
+          <p>Hajurko login/signup OTP code yo ho:</p>
+          <div style="font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #d4a359; margin: 16px 0;">
+            ${otp}
+          </div>
+          <p style="font-size: 12px; color: #bfa893;">Yo code 5 minute samma matra valid huncha. Yo code aru kasailai nadihnuhola.</p>
+        </div>
+      `,
+    });
 
-    res.json({ success: true, message: 'OTP sent successfully', id: data && data.id ? data.id : undefined });
+    return res.json({ success: true, message: "OTP sent successfully" });
   } catch (error) {
-    console.error('Send OTP error:', error);
-    res.status(500).json({ error: error.message || 'Failed to send OTP email' });
+    console.error("Send OTP error:", error);
+    return res.status(500).json({ error: "Failed to send OTP" });
   }
 });
 
-app.post('/verify-otp', (req, res) => {
-  const email = req.body && req.body.email ? String(req.body.email).trim().toLowerCase() : '';
-  const otp = req.body && req.body.otp ? String(req.body.otp).trim() : '';
-
-  if (!email || !otp) {
-    return res.status(400).json({ error: 'Email and OTP are required' });
-  }
+app.post("/verify-otp", (req, res) => {
+  const email = (req.body.email || "").trim().toLowerCase();
+  const otp = (req.body.otp || "").toString().trim();
 
   const record = otpStore.get(email);
   if (!record) {
-    return res.status(400).json({ error: 'OTP not found or already used' });
+    return res.status(400).json({ error: "OTP not found or expired" });
   }
   if (Date.now() > record.expiresAt) {
     otpStore.delete(email);
-    return res.status(400).json({ error: 'OTP has expired' });
+    return res.status(400).json({ error: "OTP expired" });
   }
   if (record.otp !== otp) {
-    return res.status(400).json({ error: 'Invalid OTP code' });
+    return res.status(400).json({ error: "Invalid OTP" });
   }
 
   otpStore.delete(email);
-  res.json({ success: true, message: 'OTP verified successfully' });
+  return res.json({ success: true, message: "OTP verified" });
 });
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`CafeConnect OTP Server running on port ${PORT}`);
+  console.log(`CafeConnect OTP server running on port ${PORT}`);
 });
